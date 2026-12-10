@@ -1,0 +1,339 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isTemporarySuperAdmin() {
+      let superAdminEmail = '';
+      return signedIn() && superAdminEmail != ''
+        && request.auth.token.get('email', '') == superAdminEmail;
+    }
+
+    function isAdmin() {
+      return signedIn() && (isTemporarySuperAdmin()
+        || request.auth.token.get('admin', false) == true
+        || request.auth.token.get('role', 'user') == 'admin');
+    }
+
+    function selectedOrganization(userId) {
+      let profile = /databases/$(database)/documents/users/$(userId);
+      return exists(profile) ? get(profile).data.get('organizationId', null) : null;
+    }
+
+    function validOrganization(data) {
+      let id = data.get('organizationId', null);
+      return id == null || (id is string && id.size() > 0 && id.size() <= 600
+        && exists(/databases/$(database)/documents/organizations/$(id)));
+    }
+
+    function managesOrganization(organizationId) {
+      return isAdmin() && selectedOrganization(request.auth.uid) == organizationId;
+    }
+
+    function alertMatches(alert, report, reportId, organizationId) {
+      return alert.keys().hasOnly(['reportId', 'reporterId', 'organizationId',
+          'incidentType', 'details', 'location', 'createdAt'])
+        && alert.reportId == reportId && alert.organizationId == organizationId
+        && alert.reporterId == report.reporterId && alert.incidentType == report.type
+        && alert.details == report.details && alert.location == report.location
+        && alert.createdAt == report.createdAt && alert.createdAt == request.time;
+    }
+
+    match /organizations/{organizationId} {
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'createdBy', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.matches('(?s).{2,100}')
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['areaCenter', 'areaRadiusMeters', 'areaUpdatedAt'])
+        && request.resource.data.areaCenter is latlng
+        && request.resource.data.areaRadiusMeters is number
+        && request.resource.data.areaRadiusMeters >= 50 && request.resource.data.areaRadiusMeters <= 5000
+        && request.resource.data.areaUpdatedAt == request.time;
+      allow delete: if false;
+      match /reportAlerts/{reportId} {
+        allow read: if managesOrganization(organizationId);
+        allow create: if signedIn()
+          && selectedOrganization(request.auth.uid) == organizationId
+          && getAfter(/databases/$(database)/documents/dangerReports/$(reportId)).data.reporterId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/dangerReports/$(reportId)).data.get('organizationId', null) == organizationId
+          && alertMatches(request.resource.data,
+            getAfter(/databases/$(database)/documents/dangerReports/$(reportId)).data,
+            reportId, organizationId);
+        allow update, delete: if false;
+      }
+    }
+
+    match /users/{userId} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == userId);
+
+      allow create: if validOrganization(request.resource.data) && (isAdmin()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.role == 'user'
+          && request.resource.data.email == request.auth.token.email));
+
+      allow update: if validOrganization(request.resource.data) && (isAdmin()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['displayName', 'email', 'lastSeenAt', 'organizationId'])));
+
+      allow delete: if isTemporarySuperAdmin();
+
+      match /organizationReportReads/{receiptId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create, update: if signedIn() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly(['organizationId', 'reportId', 'readAt'])
+          && managesOrganization(request.resource.data.organizationId)
+          && receiptId == 'unit:' + request.resource.data.organizationId + ':' + request.resource.data.reportId
+          && exists(/databases/$(database)/documents/organizations/$(request.resource.data.organizationId)/reportAlerts/$(request.resource.data.reportId))
+          && request.resource.data.readAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
+
+      match /inbox/{notificationId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if isAdmin()
+          && (request.resource.data.audience != 'everyone'
+            || isTemporarySuperAdmin());
+        allow update: if signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['readAt']);
+        allow delete: if isAdmin()
+          || (signedIn() && request.auth.uid == userId);
+      }
+
+      match /nearbyAlerts/{alertId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn() && request.auth.uid == userId
+          && validNearbyAlert(request.resource.data, alertId);
+        allow update: if signedIn() && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+          && request.resource.data.readAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
+      match /organizationAreaAlerts/{alertId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn() && request.auth.uid == userId
+          && validOrganizationAreaAlert(request.resource.data, alertId);
+        allow update: if signedIn() && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+          && request.resource.data.readAt == request.time;
+        allow delete: if signedIn() && request.auth.uid == userId;
+      }
+    }
+
+    // Cell keys are numeric to avoid string-format ambiguities across clients.
+    function reportCellMatches(cells, level, n, offset, y, x) {
+      return cells[level] is int
+        && cells[level] == offset + math.floor(y * n) * n + math.floor(x * n);
+    }
+
+    function validReportCells(data) {
+      // Normalize and clamp the north pole once, outside the 13 cell checks.
+      // Longitude is already canonical (<180). This keeps atomic report+alert
+      // validation within the Rules 1000-expression limit, including boundaries.
+      let latitude = data.location.latitude();
+      let y = latitude == 90 ? 4095.0 / 4096 : (latitude + 90) / 180;
+      let x = (data.location.longitude() + 180) / 360;
+      let cells = data.indexCells;
+      return data.indexCells is list && data.indexCells.size() == 13
+        && reportCellMatches(cells, 0, 1, 0, y, x)
+        && reportCellMatches(cells, 1, 2, 1, y, x)
+        && reportCellMatches(cells, 2, 4, 5, y, x)
+        && reportCellMatches(cells, 3, 8, 21, y, x)
+        && reportCellMatches(cells, 4, 16, 85, y, x)
+        && reportCellMatches(cells, 5, 32, 341, y, x)
+        && reportCellMatches(cells, 6, 64, 1365, y, x)
+        && reportCellMatches(cells, 7, 128, 5461, y, x)
+        && reportCellMatches(cells, 8, 256, 21845, y, x)
+        && reportCellMatches(cells, 9, 512, 87381, y, x)
+        && reportCellMatches(cells, 10, 1024, 349525, y, x)
+        && reportCellMatches(cells, 11, 2048, 1398101, y, x)
+        && reportCellMatches(cells, 12, 4096, 5592405, y, x);
+    }
+
+    function validNewReport(data) {
+      return data.keys().hasAll(['reporterId', 'type', 'location',
+          'radiusMeters', 'details', 'createdAt', 'confirmedAt',
+          'extensionCount', 'indexCells'])
+        && data.keys().hasOnly(['reporterId', 'type', 'location',
+          'radiusMeters', 'details', 'createdAt', 'confirmedAt',
+          'extensionCount', 'indexCells', 'organizationId', 'presentVotes', 'absentVotes'])
+        && data.reporterId == request.auth.uid
+        && data.type in ['homicide', 'accident', 'fight', 'drugs', 'fire', 'other']
+        && data.location is latlng
+        && data.location.latitude() >= -90 && data.location.latitude() <= 90
+        && data.location.longitude() >= -180 && data.location.longitude() < 180
+        && data.radiusMeters is number && data.radiusMeters == 15
+        // RE2 counts Unicode code points, matching Dart String.runes. The
+        // emulator's String.size() counts astral characters as two code units.
+        && data.details is string && data.details.matches('(?s).{0,300}')
+        && data.createdAt is timestamp && data.createdAt == request.time
+        && data.confirmedAt is timestamp && data.confirmedAt == request.time
+        && data.extensionCount is int && data.extensionCount == 0
+        && data.get('presentVotes', 0) is int && data.get('presentVotes', 0) == 0
+        && data.get('absentVotes', 0) is int && data.get('absentVotes', 0) == 0
+        && validReportCells(data);
+    }
+
+    function validReportOrganization(data, reportId) {
+      let unit = data.get('organizationId', null);
+      return unit == selectedOrganization(request.auth.uid) &&
+        (unit == null || (validOrganization(data)
+          && alertMatches(getAfter(/databases/$(database)/documents/organizations/$(unit)/reportAlerts/$(reportId)).data,
+            data, reportId, unit)));
+    }
+
+    function reportOpen(report) {
+      return report.get('removedAt', null) == null
+        && request.time >= report.confirmedAt
+        && request.time < report.confirmedAt + duration.value(1, 'h');
+    }
+
+    function validVote(vote, report) {
+      return reportOpen(report) && report.reporterId != request.auth.uid
+        && vote.keys().hasOnly(['isPresent', 'round', 'voterLocation', 'createdAt'])
+        && vote.isPresent is bool && vote.round is int && vote.round == report.extensionCount
+        && vote.voterLocation is latlng
+        && vote.voterLocation.distance(report.location) <= 30
+        && vote.createdAt == request.time;
+    }
+
+    function countsMatch(before, after, vote) {
+      return after.get('presentVotes', 0) is int && after.get('absentVotes', 0) is int
+        && after.get('presentVotes', 0) == before.get('presentVotes', 0) + (vote.isPresent ? 1 : 0)
+        && after.get('absentVotes', 0) == before.get('absentVotes', 0) + (vote.isPresent ? 0 : 1);
+    }
+
+    function validSurveyUpdate(reportId) {
+      let path = /databases/$(database)/documents/dangerReports/$(reportId)/votes/$(request.auth.uid);
+      let vote = getAfter(path).data;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['presentVotes', 'absentVotes'])
+        && (!exists(path) || get(path).data.round < resource.data.extensionCount)
+        && validVote(vote, resource.data)
+        && countsMatch(resource.data, request.resource.data, vote);
+    }
+
+    function validNearbyAlert(data, alertId) {
+      let report = get(/databases/$(database)/documents/dangerReports/$(data.reportId)).data;
+      return data.keys().hasOnly(['reportId', 'incidentType', 'details', 'location',
+          'reportCreatedAt', 'confirmedAt', 'extensionCount', 'observedLocation', 'createdAt', 'readAt'])
+        && reportOpen(report)
+        && alertId == data.reportId + ':' + string(report.extensionCount)
+        && data.incidentType == report.type && data.details == report.details
+        && data.location == report.location && data.reportCreatedAt == report.createdAt
+        && data.confirmedAt == report.confirmedAt && data.extensionCount == report.extensionCount
+        && data.observedLocation is latlng && data.observedLocation.distance(report.location) <= 30
+        && data.createdAt == request.time && data.readAt == null;
+    }
+
+    function validOrganizationAreaAlert(data, alertId) {
+      let unit = get(/databases/$(database)/documents/organizations/$(data.organizationId)).data;
+      let report = get(/databases/$(database)/documents/dangerReports/$(data.reportId)).data;
+      return selectedOrganization(request.auth.uid) == data.organizationId
+        && unit.get('areaCenter', null) is latlng
+        && unit.get('areaRadiusMeters', 0) is number
+        && data.keys().hasOnly(['organizationId', 'reportId', 'incidentType', 'details',
+          'location', 'reportCreatedAt', 'confirmedAt', 'extensionCount', 'createdAt', 'readAt'])
+        && reportOpen(report)
+        && unit.areaCenter.distance(report.location) <= unit.areaRadiusMeters + 100 + 15
+        && alertId == data.organizationId + ':' + data.reportId + ':' + string(report.extensionCount)
+        && data.incidentType == report.type && data.details == report.details
+        && data.location == report.location && data.reportCreatedAt == report.createdAt
+        && data.confirmedAt == report.confirmedAt && data.extensionCount == report.extensionCount
+        && data.createdAt == request.time && data.readAt == null;
+    }
+
+    match /dangerReports/{reportId} {
+      // Authenticated sharing; profiles/email/name are never report fields.
+      // Spatial + time bounding is performed by the service's viewport query.
+      allow read: if signedIn();
+      allow create: if signedIn() && validNewReport(request.resource.data)
+        && validReportOrganization(request.resource.data, reportId);
+      allow update: if signedIn() && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['presentVotes', 'absentVotes'])
+        && validSurveyUpdate(reportId)) || (
+        resource.data.reporterId == request.auth.uid
+        && resource.data.get('removedAt', null) == null
+        && (
+          (request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['confirmedAt', 'extensionCount', 'presentVotes', 'absentVotes'])
+            && resource.data.confirmedAt is timestamp
+            && request.time >= resource.data.confirmedAt + duration.value(1, 'h')
+            && request.resource.data.confirmedAt is timestamp
+            && request.resource.data.confirmedAt == request.time
+            && request.resource.data.extensionCount is int
+            && request.resource.data.extensionCount == resource.data.extensionCount + 1
+            && request.resource.data.get('presentVotes', 0) is int
+            && request.resource.data.get('absentVotes', 0) is int
+            && request.resource.data.get('presentVotes', 0) == 0
+            && request.resource.data.get('absentVotes', 0) == 0)
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['removedAt'])
+            && request.resource.data.removedAt is timestamp
+            && request.resource.data.removedAt == request.time)
+        )));
+      match /attachments/{slot} {
+        function report() {
+          return get(/databases/$(database)/documents/dangerReports/$(reportId)).data;
+        }
+        function visibleReport() {
+          return signedIn() && report().get('removedAt', null) == null;
+        }
+        allow read: if visibleReport();
+        allow create: if visibleReport() && report().reporterId == request.auth.uid
+          && slot in ['0', '1', '2']
+          && request.resource.data.keys().hasOnly(['mime', 'size', 'digest', 'createdAt'])
+          && request.resource.data.mime in ['image/jpeg', 'image/png', 'video/mp4', 'video/quicktime']
+          && request.resource.data.size is int
+          && request.resource.data.size > 0 && request.resource.data.size <= 6291456
+          && request.resource.data.digest.matches('^[a-f0-9]{64}$')
+          && request.resource.data.createdAt == request.time;
+
+        match /mediaParts/{part} {
+          function validPart() {
+            let path = /databases/$(database)/documents/dangerReports/$(reportId)/attachments/$(slot);
+            let manifest = getAfter(path).data;
+            let data = request.resource.data;
+            let remaining = manifest.size - data.position * 524288;
+            return manifest.createdAt == request.time && !exists(path)
+              && data.keys().hasOnly(['position', 'payload'])
+              && data.position is int && data.position >= 0 && data.position < 12 && remaining > 0
+              && part == string(data.position) && data.payload is bytes
+              && data.payload.size() == (remaining > 524288 ? 524288 : remaining);
+          }
+          allow get: if visibleReport();
+          allow create: if signedIn() && validPart();
+        }
+      }
+      match /votes/{userId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create, update: if signedIn() && request.auth.uid == userId
+          && (!exists(/databases/$(database)/documents/dangerReports/$(reportId)/votes/$(userId))
+            || resource.data.round < get(/databases/$(database)/documents/dangerReports/$(reportId)).data.extensionCount)
+          && validVote(request.resource.data, get(/databases/$(database)/documents/dangerReports/$(reportId)).data)
+          && countsMatch(get(/databases/$(database)/documents/dangerReports/$(reportId)).data,
+            getAfter(/databases/$(database)/documents/dangerReports/$(reportId)).data, request.resource.data);
+        allow delete: if false;
+      }
+      // No client deletion or TTL: retain each reporter's history.
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow create: if isAdmin()
+        && (request.resource.data.audience != 'everyone'
+          || isTemporarySuperAdmin());
+      allow read: if isAdmin();
+      allow update, delete: if isTemporarySuperAdmin();
+    }
+  }
+}

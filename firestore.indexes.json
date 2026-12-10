@@ -1,0 +1,23 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "dangerReports",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "indexCells", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "confirmedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "dangerReports",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "reporterId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    { "collectionGroup": "mediaParts", "fieldPath": "payload", "indexes": [] }
+  ]
+}
