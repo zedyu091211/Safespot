@@ -847,6 +847,29 @@ async function main() {
       denied(await commit([areaAlertWrite(bob, {}, report)], bob), 'Old unit no longer subscribed');
       expectStatus(await read(areaDoc(bob), bob), 200, 'Own historical alert remains readable');
     });
+    await test('mapped organization membership supports geographic alerts and valid member reports', async () => {
+      const id = 'place-' + 'b'.repeat(64);
+      const profile = profilePath(bob);
+      const place = {id:string(id),name:string('Test cafe'),category:string('Food and drink'),
+        areaCenter:point(near.latitude,near.longitude),areaRadiusMeters:integer(50)};
+      const select = (data) => ({update:{name:profile,fields:{organizationId:string(id),mapPlace:{mapValue:{fields:data}}}},
+        updateMask:{fieldPaths:['organizationId','mapPlace']}});
+      denied(await commit([select({...place,areaRadiusMeters:integer(5000)})],bob),'Invalid category radius');
+      expectStatus(await commit([select(place)],bob),200,'Select map place');
+      const report=name('mapped-cafe');
+      expectStatus(await commit([createWrite(report,bob,{organizationId:string(id),advisoryRadiusMeters:integer(75)}),
+        organizationAlertWrite(report,bob,id)],bob),200,'Mapped member publishes flag and group alert');
+      expectStatus(await commit([areaAlertWrite(bob,{},survey,currentSurvey.fields,id,1)],bob),200,'Mapped area alert');
+      const resize = (value) => ({update:{name:report,fields:{advisoryRadiusMeters:integer(value)}},
+        updateMask:{fieldPaths:['advisoryRadiusMeters']}});
+      denied(await commit([resize(50)],alice),'Other user cannot resize');
+      denied(await commit([resize(101)],bob),'Oversized radius');
+      expectStatus(await commit([resize(5)],bob),200,'Owner resizes');
+      expectStatus(await commit([removalWrite(report)],bob),200,'Owner removes');
+      denied(await commit([resize(20)],bob),'Removed flag cannot be resized');
+      expectStatus(await commit([{update:{name:profile,fields:{organizationId:{nullValue:null}}},
+        updateMask:{fieldPaths:['organizationId','mapPlace']}}],bob),200,'Leave map place');
+    });
     const mediaReport = name('media');
     await seedExpired(mediaReport, alice);
     const mediaWrites = (slot, size, mime = 'video/mp4') => {

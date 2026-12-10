@@ -29,14 +29,18 @@ class _Organizations extends Fake implements OrganizationService {
   @override
   Stream<String?> watchSelection(String userId) => selection.stream;
   @override
-  Stream<List<Organization>> watchOrganizations() => directory.stream;
+  Stream<List<Organization>> watchOrganizations({String? userId}) =>
+      directory.stream;
 }
 
 class _Reports extends Fake implements DangerReportService {
   final changes = StreamController<List<DangerReport>>.broadcast();
   final areas = <ReportArea>[];
   @override
-  Stream<List<DangerReport>> watchArea(ReportArea area) {
+  Stream<List<DangerReport>> watchArea(
+    ReportArea area, {
+    Duration window = DangerReport.lifetime,
+  }) {
     areas.add(area);
     return changes.stream;
   }
@@ -133,7 +137,9 @@ void main() {
     expect(_school.containsReport(_report('touching', 614.9)), isTrue);
     expect(_school.containsReport(_report('outside', 615.2)), isFalse);
     expect(
-      _school.reportArea.contains(_report('covered', 614).location),
+      _school.reportArea
+          .paddedByMeters(DangerReport.defaultRadiusMeters)
+          .contains(_report('covered', 614).location),
       isTrue,
     );
     expect(const Organization(id: 'unset', name: 'Unset').hasArea, isFalse);

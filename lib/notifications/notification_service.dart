@@ -160,6 +160,7 @@ abstract class NotificationService {
     required String userId,
     required DangerReport report,
     required LatLng observedLocation,
+    double personalRadiusMeters = DangerReport.defaultRadiusMeters,
   });
 
   Future<void> markAsRead({
@@ -428,6 +429,7 @@ class FirebaseNotificationService implements NotificationService {
     required String userId,
     required DangerReport report,
     required LatLng observedLocation,
+    double personalRadiusMeters = DangerReport.defaultRadiusMeters,
   }) async {
     final reference = _users
         .doc(userId)
@@ -450,6 +452,8 @@ class FirebaseNotificationService implements NotificationService {
           observedLocation.latitude,
           observedLocation.longitude,
         ),
+        if (personalRadiusMeters != DangerReport.defaultRadiusMeters)
+          'personalRadiusMeters': personalRadiusMeters.round(),
         'createdAt': FieldValue.serverTimestamp(),
         'readAt': null,
       });

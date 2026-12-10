@@ -81,6 +81,7 @@ class FakeNotificationService implements NotificationService {
     required String userId,
     required DangerReport report,
     required LatLng observedLocation,
+    double personalRadiusMeters = 15,
   }) async => true;
   @override
   Future<void> ensureUserProfile({

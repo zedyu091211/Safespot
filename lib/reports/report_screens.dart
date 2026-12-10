@@ -10,6 +10,8 @@ import 'danger_report.dart';
 import 'danger_report_service.dart';
 import 'report_media.dart';
 import 'report_media_dialog.dart';
+import '../map/radius_control.dart';
+import 'report_details_dialog.dart';
 
 extension IncidentAppearance on IncidentType {
   Color get color => switch (this) {
@@ -67,6 +69,7 @@ class ReportComposerSheet extends StatefulWidget {
     required this.service,
     required this.reporterId,
     required this.location,
+    this.onRadiusChanged,
     this.mediaService = const ReportMediaService(),
     this.pickMedia = PickedReportMedia.pick,
   });
@@ -74,6 +77,7 @@ class ReportComposerSheet extends StatefulWidget {
   final DangerReportService service;
   final String reporterId;
   final LatLng location;
+  final ValueChanged<double>? onRadiusChanged;
   final ReportMediaService mediaService;
   final Future<PickedReportMedia?> Function() pickMedia;
 
@@ -85,6 +89,7 @@ class _ReportComposerSheetState extends State<ReportComposerSheet> {
   final _form = GlobalKey<FormState>();
   final _details = TextEditingController();
   IncidentType? _type;
+  double _radius = DangerReport.defaultRadiusMeters;
   PickedReportMedia? _media;
   String? _publishedId;
   bool _picking = false;
@@ -139,6 +144,7 @@ class _ReportComposerSheetState extends State<ReportComposerSheet> {
             type: _type!,
             location: widget.location,
             details: _details.text.trim(),
+            radiusMeters: _radius,
           )
           .timeout(const Duration(seconds: 15));
       if (_media != null) {
@@ -225,7 +231,7 @@ class _ReportComposerSheetState extends State<ReportComposerSheet> {
                   const SizedBox(height: 8),
                   AppText(
                     'Your report is visible to other signed-in users. '
-                    'A ${DangerReport.fixedRadiusMeters.toInt()} m advisory circle lasts for 1 hour. '
+                    'A ${_radius.round()} m advisory circle lasts for 1 hour. '
                     'Reports are community-submitted, not verified. '
                     'SafeSpot is not an emergency service.',
                   ),
@@ -250,6 +256,16 @@ class _ReportComposerSheetState extends State<ReportComposerSheet> {
                     ],
                   ),
                   const SizedBox(height: 16),
+                  RadiusControl(
+                    label: 'Flag radius',
+                    value: _radius,
+                    onChanged: _saving
+                        ? null
+                        : (v) {
+                            setState(() => _radius = v);
+                            widget.onRadiusChanged?.call(v);
+                          },
+                  ),
                   TextFormField(
                     key: const Key('report-details'),
                     controller: _details,
@@ -697,6 +713,18 @@ class _ReportHistoryPageState extends State<ReportHistoryPage> {
                               ),
                               AppText(
                                 'Reported: ${reportTime(report.createdAt)} · Extensions: ${report.extensionCount}',
+                              ),
+                              TextButton.icon(
+                                icon: const Icon(Icons.info_outline),
+                                label: const AppText('Report details'),
+                                onPressed: () => showReportDetails(
+                                  context: context,
+                                  service: widget.service,
+                                  reportId: report.id,
+                                  viewerId: widget.reporterId,
+                                  initialReport: report,
+                                  now: widget.now,
+                                ),
                               ),
                               if (report.details.isNotEmpty)
                                 Padding(

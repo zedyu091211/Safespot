@@ -26,6 +26,7 @@ class _Reports extends Fake implements DangerReportService {
     required IncidentType type,
     required LatLng location,
     String details = '',
+    double radiusMeters = DangerReport.defaultRadiusMeters,
   }) async {
     return 'flag-${++creates}';
   }

@@ -57,7 +57,10 @@ class _Reports extends Fake implements DangerReportService {
   }
 
   @override
-  Stream<List<DangerReport>> watchArea(ReportArea area) async* {
+  Stream<List<DangerReport>> watchArea(
+    ReportArea area, {
+    Duration window = DangerReport.lifetime,
+  }) async* {
     yield [report];
     yield* changes.stream.map((value) => [value]);
   }

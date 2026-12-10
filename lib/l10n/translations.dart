@@ -1,6 +1,60 @@
 // Application-owned UI copy only. Report descriptions, school names and manual
 // notification contents are shown exactly as their authors entered them.
 const translations = <String, (String, String)>{
+  'Organizations and places': ('单位与地点', 'Organizaciones y lugares'),
+  'Find places on map': ('在地图上查找单位', 'Buscar lugares en el mapa'),
+  'Personal alert radius': ('我的提醒半径', 'Radio de mis alertas'),
+  'Flag radius': ('旗帜半径', 'Radio de la bandera'),
+  'Edit flag radius': ('调整旗帜半径', 'Cambiar el radio de la bandera'),
+  'Could not save radius. Try again.': (
+    '半径保存失败，请重试。',
+    'No se pudo guardar el radio. Inténtalo de nuevo.',
+  ),
+  'Could not save your answer. Check your connection and proximity to the flag.':
+      (
+        '回答保存失败，请检查网络，确认你在旗帜附近。',
+        'No se pudo guardar tu respuesta. Comprueba tu conexión y la distancia a la bandera.',
+      ),
+  'Radius': ('半径', 'Radio'),
+  'Save': ('保存', 'Guardar'),
+  'Search by place name': ('搜索地点名称', 'Buscar por nombre del lugar'),
+  'Education': ('学校与教育', 'Educación'),
+  'Government': ('政府与公共机构', 'Gobierno'),
+  'Food and drink': ('餐饮', 'Comida y bebida'),
+  'Health': ('医疗', 'Salud'),
+  'Shopping': ('购物', 'Comercios'),
+  'Other places': ('其他地点', 'Otros lugares'),
+  'Zoom in on a neighborhood, then open Places again.': (
+    '请放大到想查看的街区，再打开单位与地点。',
+    'Acerca el mapa a un barrio y vuelve a abrir Lugares.',
+  ),
+  'Could not load map places. Retry': (
+    '地点加载失败，点此重试',
+    'No se pudieron cargar los lugares. Reintentar',
+  ),
+  'Could not load saved organizations.': (
+    '无法加载已保存的单位。',
+    'No se pudieron cargar las organizaciones guardadas.',
+  ),
+  'Loading…': ('加载中…', 'Cargando…'),
+  'No matching places in this area.': (
+    '此区域没有匹配的地点。',
+    'No hay lugares que coincidan en esta zona.',
+  ),
+  'Leave this organization': ('退出这个单位', 'Salir de esta organización'),
+  'Choose this organization': ('选为我的单位', 'Elegir esta organización'),
+  'Reports in the last 24 hours': (
+    '近 24 小时的举报',
+    'Reportes de las últimas 24 horas',
+  ),
+  'Could not load reports. Retry': (
+    '举报加载失败，点此重试',
+    'No se pudieron cargar los reportes. Reintentar',
+  ),
+  'No recent reports around this place.': (
+    '这个地点附近暂无近期举报。',
+    'No hay reportes recientes cerca de este lugar.',
+  ),
   'JPEG, PNG, MP4 or MOV · Up to 6 MiB each. Avoid showing faces or personal details.':
       (
         '支持 JPEG、PNG、MP4、MOV，每个最多 6 MiB。请避开人脸和个人信息。',

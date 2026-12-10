@@ -6,7 +6,10 @@ import 'package:latlong2/latlong.dart';
 import 'danger_report.dart';
 
 abstract class DangerReportService {
-  Stream<List<DangerReport>> watchArea(ReportArea area);
+  Stream<List<DangerReport>> watchArea(
+    ReportArea area, {
+    Duration window = DangerReport.lifetime,
+  });
   Stream<List<DangerReport>> watchMine(String reporterId);
   Stream<DangerReport?> watchReport(String reportId);
   Stream<Map<String, dynamic>?> watchMyVote(String reportId, String userId);
@@ -22,7 +25,10 @@ abstract class DangerReportService {
     required IncidentType type,
     required LatLng location,
     String details = '',
+    double radiusMeters = DangerReport.defaultRadiusMeters,
   });
+
+  Future<void> setReportRadius(String reportId, double radiusMeters);
 
   Future<void> extendReport({
     required String reportId,
@@ -86,7 +92,7 @@ class FirebaseDangerReportService implements DangerReportService {
                 roundResult: false,
                 calculator: Haversine(),
               ).as(LengthUnit.Meter, location, report.location) >
-              30 ||
+              report.surveyDistanceMeters ||
           prior.data()?['round'] == report.extensionCount) {
         throw StateError('Survey answer is not eligible.');
       }
@@ -104,8 +110,11 @@ class FirebaseDangerReportService implements DangerReportService {
   }
 
   @override
-  Stream<List<DangerReport>> watchArea(ReportArea area) {
-    final queryArea = area.paddedByMeters(DangerReport.fixedRadiusMeters);
+  Stream<List<DangerReport>> watchArea(
+    ReportArea area, {
+    Duration window = DangerReport.lifetime,
+  }) {
+    final queryArea = area.paddedByMeters(DangerReport.maxRadiusMeters);
     final cells = ReportGrid.coveringCells(queryArea);
     late StreamController<List<DangerReport>> controller;
     StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? subscription;
@@ -119,11 +128,18 @@ class FirebaseDangerReportService implements DangerReportService {
       if (cancelled) return;
       expiryTimer?.cancel();
       final now = DateTime.now().toUtc();
-      reports = reports.where((report) => report.isActive(now)).toList();
+      reports = reports
+          .where(
+            (r) =>
+                !r.isRemoved &&
+                !now.isBefore(r.confirmedAt) &&
+                now.isBefore(r.confirmedAt.add(window)),
+          )
+          .toList();
       if (live) controller.add(List<DangerReport>.unmodifiable(reports));
       if (reports.isNotEmpty) {
         final next = reports
-            .map((report) => report.expiresAt)
+            .map((report) => report.confirmedAt.add(window))
             .reduce((a, b) => a.isBefore(b) ? a : b);
         expiryTimer = Timer(next.difference(now), emit);
       }
@@ -139,7 +155,7 @@ class FirebaseDangerReportService implements DangerReportService {
             .where(
               'confirmedAt',
               isGreaterThan: Timestamp.fromDate(
-                DateTime.now().toUtc().subtract(DangerReport.lifetime),
+                DateTime.now().toUtc().subtract(window),
               ),
             )
             .orderBy('confirmedAt', descending: true)
@@ -162,7 +178,11 @@ class FirebaseDangerReportService implements DangerReportService {
                 try {
                   live = true;
                   reports = _confirmedReports(snapshot)
-                      .where((report) => queryArea.contains(report.location))
+                      .where(
+                        (report) => area
+                            .paddedByMeters(report.radiusMeters)
+                            .contains(report.location),
+                      )
                       .toList();
                   emit();
                 } catch (error, stack) {
@@ -225,12 +245,14 @@ class FirebaseDangerReportService implements DangerReportService {
     required IncidentType type,
     required LatLng location,
     String details = '',
+    double radiusMeters = DangerReport.defaultRadiusMeters,
   }) async {
     final data = DangerReport.createData(
       reporterId: reporterId,
       type: type,
       location: location,
       details: details,
+      radiusMeters: radiusMeters,
     );
     final reference = _reports.doc();
     // Transactions fail offline instead of silently queueing a report that
@@ -243,8 +265,10 @@ class FirebaseDangerReportService implements DangerReportService {
         _firestore.collection('users').doc(reporterId),
       );
       final organizationId = profile.data()?['organizationId'] as String?;
-      if (organizationId != null) data['organizationId'] = organizationId;
-      transaction.set(reference, data);
+      transaction.set(reference, {
+        ...data,
+        'organizationId': ?organizationId,
+      });
       if (organizationId != null) {
         transaction.set(
           _firestore
@@ -265,6 +289,21 @@ class FirebaseDangerReportService implements DangerReportService {
       }
     });
     return reference.id;
+  }
+
+  @override
+  Future<void> setReportRadius(String reportId, double radiusMeters) async {
+    if (!DangerReport.validRadius(radiusMeters)) {
+      throw ArgumentError.value(radiusMeters, 'radiusMeters');
+    }
+    final reference = _reports.doc(reportId);
+    await _firestore.runTransaction((tx) async {
+      final report = await tx.get(reference);
+      if (!report.exists || report.data()?['removedAt'] != null) {
+        throw StateError('Report unavailable');
+      }
+      tx.update(reference, {'advisoryRadiusMeters': radiusMeters.round()});
+    });
   }
 
   @override

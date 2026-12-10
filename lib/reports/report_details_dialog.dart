@@ -8,6 +8,7 @@ import 'danger_report.dart';
 import 'danger_report_service.dart';
 import 'report_screens.dart';
 import 'report_media_dialog.dart';
+import '../map/radius_control.dart';
 
 Future<void> showReportDetails({
   required BuildContext context,
@@ -102,7 +103,7 @@ class _ReportDetailsDialogState extends State<ReportDetailsDialog> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error = 'Could not save your answer. You must be within 30 m, online, and answer only once per reporting period.',
+          () => _error = 'Could not save your answer. Check your connection and proximity to the flag.',
         );
       }
     } finally {
@@ -159,9 +160,43 @@ class _ReportDetailsDialogState extends State<ReportDetailsDialog> {
                     color: Colors.grey,
                   ),
                 ),
-              const AppText(
-                'Community report — not independently verified. The 15 m circle is an advisory area, not an exact danger boundary.',
+              AppText(
+                'Community report — not independently verified. The ${report.radiusMeters.round()} m circle is an advisory area, not an exact danger boundary.',
               ),
+              if (!report.isRemoved && widget.viewerId == report.reporterId)
+                TextButton.icon(
+                  icon: const Icon(Icons.radar),
+                  label: const AppText('Edit flag radius'),
+                  onPressed: _sending
+                      ? null
+                      : () async {
+                          final value = await chooseRadius(
+                            context,
+                            'Flag radius',
+                            report.radiusMeters,
+                          );
+                          if (value == null || !mounted) return;
+                          setState(() {
+                            _sending = true;
+                            _error = null;
+                          });
+                          try {
+                            await widget.service.setReportRadius(
+                              report.id,
+                              value,
+                            );
+                          } catch (_) {
+                            if (mounted) {
+                              setState(
+                                () => _error =
+                                    'Could not save radius. Try again.',
+                              );
+                            }
+                          } finally {
+                            if (mounted) setState(() => _sending = false);
+                          }
+                        },
+                ),
               const SizedBox(height: 12),
               Text(
                 context.tr(

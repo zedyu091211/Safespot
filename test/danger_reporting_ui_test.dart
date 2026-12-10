@@ -59,12 +59,29 @@ class _Reports implements DangerReportService {
     required bool isPresent,
     required LatLng location,
   }) async {}
+  @override
+  Future<void> setReportRadius(String reportId, double radiusMeters) async {
+    records = [
+      for (final r in records)
+        r.id == reportId
+            ? DangerReport.fromMap(r.id, {
+                ...r.toMap(),
+                'advisoryRadiusMeters': radiusMeters.round(),
+              })
+            : r,
+    ];
+    events.add(records);
+  }
+
   int extensions = 0;
   int removals = 0;
   Object? creationError;
   Object? removalError;
   @override
-  Stream<List<DangerReport>> watchArea(ReportArea area) async* {
+  Stream<List<DangerReport>> watchArea(
+    ReportArea area, {
+    Duration window = DangerReport.lifetime,
+  }) async* {
     areas.add(area);
     yield records.where((r) => area.contains(r.location)).toList();
     yield* events.stream.map(
@@ -86,6 +103,7 @@ class _Reports implements DangerReportService {
     required IncidentType type,
     required LatLng location,
     String details = '',
+    double radiusMeters = DangerReport.defaultRadiusMeters,
   }) async {
     creates++;
     if (creationError != null) throw creationError!;
@@ -95,6 +113,7 @@ class _Reports implements DangerReportService {
       type: type,
       location: location,
       details: details,
+      radiusMeters: radiusMeters,
       createdAt: now(),
       confirmedAt: now(),
     );
@@ -287,6 +306,9 @@ void main() {
       expect(find.textContaining('Choose what happened'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('incident-fight')));
       await tester.tap(find.byKey(const Key('incident-fight')));
+      await tester.ensureVisible(find.byType(Slider));
+      await tester.tap(find.byType(Slider));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('report-details')),
         'Avoid this junction for now.',
@@ -295,6 +317,15 @@ void main() {
       await tester.tap(find.byKey(const Key('publish-report')));
       await _settle(tester);
       expect(service.creates, 1);
+      expect(service.records.single.radiusMeters, greaterThan(15));
+      expect(
+        tester
+            .widget<CircleLayer>(find.byType(CircleLayer))
+            .circles
+            .single
+            .radius,
+        service.records.single.radiusMeters,
+      );
       expect(service.records.single.reporterId, 'alice');
       expect(service.records.single.type, IncidentType.fight);
       expect(

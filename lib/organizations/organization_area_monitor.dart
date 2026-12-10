@@ -28,6 +28,7 @@ class OrganizationAreaMonitor extends ChangeNotifier {
   String? _selected;
   List<Organization> _organizations = [];
   Organization? _unit;
+  Organization? get selectedArea => _unit;
   int _generation = 0;
   int _sessionGeneration = 0;
   bool _foreground = true;
@@ -54,16 +55,18 @@ class OrganizationAreaMonitor extends ChangeNotifier {
             if (session == _sessionGeneration) _failed(failure);
           },
         );
-    _directory = organizations.watchOrganizations().listen(
-      (units) {
-        if (_disposed || session != _sessionGeneration) return;
-        _organizations = units;
-        _bindArea();
-      },
-      onError: (Object failure) {
-        if (session == _sessionGeneration) _failed(failure);
-      },
-    );
+    _directory = organizations
+        .watchOrganizations(userId: userId)
+        .listen(
+          (units) {
+            if (_disposed || session != _sessionGeneration) return;
+            _organizations = units;
+            _bindArea();
+          },
+          onError: (Object failure) {
+            if (session == _sessionGeneration) _failed(failure);
+          },
+        );
   }
 
   void _bindArea() {

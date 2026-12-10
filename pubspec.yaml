@@ -51,6 +51,8 @@ dependencies:
   crypto: ^3.0.7
   path_provider: ^2.1.6
   web: ^1.1.1
+  vector_tile: ^4.0.0
+  http: ^1.6.0
 
 dev_dependencies:
   flutter_test:

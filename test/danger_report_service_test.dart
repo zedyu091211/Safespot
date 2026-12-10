@@ -440,6 +440,32 @@ void main() {
     },
   );
 
+  test('the recent place feed keeps expired flags for 24 hours and excludes removed or older reports', () async {
+    final rows = <List<DangerReport>>[];
+    final subscription = service
+        .watchArea(
+          ReportArea(south: -90, north: 90, west: -180, east: 180),
+          window: const Duration(hours: 24),
+        )
+        .listen(rows.add);
+    await _settle();
+    final yesterday = DateTime.now().subtract(const Duration(hours: 25));
+    final recent = DateTime.now().subtract(const Duration(hours: 2));
+    firestore.collectionFake.events.add(
+      _Snapshot([
+        _Document('expired', _reportData(confirmed: recent)),
+        _Document('old', _reportData(confirmed: yesterday)),
+        _Document('removed', {
+          ..._reportData(confirmed: recent),
+          'removedAt': Timestamp.now(),
+        }),
+      ]),
+    );
+    await _settle();
+    expect(rows.last.map((r) => r.id), ['expired']);
+    await subscription.cancel();
+  });
+
   test('viewport query combines a complete padded grid cover and recent confirmation cutoff', () async {
     final area = ReportArea(south: 0, west: 0, north: 0.01, east: 0.01);
     final values = <List<DangerReport>>[];
@@ -451,7 +477,9 @@ void main() {
     expect(filters[0].positionalArguments, ['indexCells']);
     expect(
       filters[0].namedArguments[#arrayContainsAny],
-      ReportGrid.coveringCells(area.paddedByMeters(15)),
+      ReportGrid.coveringCells(
+        area.paddedByMeters(DangerReport.maxRadiusMeters),
+      ),
     );
     expect(filters[1].positionalArguments, ['confirmedAt']);
     final cutoff = filters[1].namedArguments[#isGreaterThan] as Timestamp;

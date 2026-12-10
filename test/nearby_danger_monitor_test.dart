@@ -28,7 +28,10 @@ class _Reports extends Fake implements DangerReportService {
   final events = StreamController<List<DangerReport>>.broadcast();
   final areas = <ReportArea>[];
   @override
-  Stream<List<DangerReport>> watchArea(ReportArea area) {
+  Stream<List<DangerReport>> watchArea(
+    ReportArea area, {
+    Duration window = DangerReport.lifetime,
+  }) {
     areas.add(area);
     return events.stream;
   }
@@ -43,6 +46,7 @@ class _Notifications extends FakeNotificationService {
     required String userId,
     required DangerReport report,
     required LatLng observedLocation,
+    double personalRadiusMeters = 15,
   }) async {
     attempts++;
     if (fail) throw StateError('Offline');
@@ -55,6 +59,7 @@ DangerReport _report(
   String id,
   double longitude, {
   int round = 0,
+  double radius = 15,
   bool expired = false,
   bool removed = false,
 }) {
@@ -64,6 +69,7 @@ DangerReport _report(
     reporterId: 'other',
     type: IncidentType.fight,
     location: LatLng(0, longitude),
+    radiusMeters: radius,
     createdAt: now.subtract(const Duration(hours: 2)),
     confirmedAt: now.subtract(
       expired ? const Duration(hours: 2) : const Duration(minutes: 1),
@@ -146,6 +152,22 @@ void main() {
     await _settle();
     expect(notifications.saved, contains('inside:1'));
   });
+
+  test(
+    'changing the personal radius uses both circle sizes for alerts',
+    () async {
+      await monitor.currentLocation();
+      final row = _report('wide', 0.001, radius: 75);
+      reports.events.add([row]);
+      await _settle();
+      expect(alerts, isEmpty);
+      monitor.setPersonalRadius(50);
+      await _settle();
+      reports.events.add([row]);
+      await _settle();
+      expect(alerts.single.id, 'wide');
+    },
+  );
 
   test('30 m boundary uses unrounded distance', () async {
     const distance = Distance(roundResult: false, calculator: Haversine());

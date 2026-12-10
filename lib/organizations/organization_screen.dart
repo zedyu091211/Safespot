@@ -12,10 +12,12 @@ class OrganizationScreen extends StatefulWidget {
     required this.service,
     required this.userId,
     required this.isAdmin,
+    this.onFindPlaces,
   });
   final OrganizationService service;
   final String userId;
   final bool isAdmin;
+  final VoidCallback? onFindPlaces;
   @override
   State<OrganizationScreen> createState() => _OrganizationScreenState();
 }
@@ -32,11 +34,11 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
   }
 
   void _subscribe() {
-    _organizations = widget.service.watchOrganizations();
+    _organizations = widget.service.watchOrganizations(userId: widget.userId);
     _selection = widget.service.watchSelection(widget.userId);
   }
 
-  Future<void> _select(String? id) async {
+  Future<void> _select(String? id, [Organization? place]) async {
     if (_saving) return;
     setState(() {
       _saving = true;
@@ -44,7 +46,11 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
     });
     try {
       await widget.service
-          .selectOrganization(userId: widget.userId, organizationId: id)
+          .selectOrganization(
+            userId: widget.userId,
+            organizationId: id,
+            mapPlace: place,
+          )
           .timeout(const Duration(seconds: 15));
       if (mounted) {
         ScaffoldMessenger.of(
@@ -131,6 +137,12 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
                 'Joining an organization does not grant administrator access.',
               ),
               const SizedBox(height: 20),
+              if (widget.onFindPlaces != null)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.travel_explore),
+                  label: const AppText('Find places on map'),
+                  onPressed: widget.onFindPlaces,
+                ),
               if (loading || _saving) const LinearProgressIndicator(),
               if (failed)
                 const AppText(
@@ -150,7 +162,7 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
                       : null,
                   onTap: _saving ? null : () => _select(null),
                 ),
-                if (units.data!.isEmpty)
+                if (units.data!.isEmpty && widget.onFindPlaces == null)
                   const AppText(
                     'No organizations yet. Ask a manager to add your school or organization.',
                   ),
@@ -169,7 +181,12 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
                         trailing: unit.id == choice.data
                             ? const Icon(Icons.check)
                             : null,
-                        onTap: _saving ? null : () => _select(unit.id),
+                        onTap: _saving
+                            ? null
+                            : () => _select(
+                                unit.id,
+                                unit.isMapPlace ? unit : null,
+                              ),
                       ),
                       if (choice.data == unit.id &&
                           (widget.isAdmin || unit.hasArea))
@@ -183,13 +200,14 @@ class _OrganizationScreenState extends State<OrganizationScreen> {
                                     builder: (_) => OrganizationAreaPicker(
                                       organization: unit,
                                       service: widget.service,
-                                      canEdit: widget.isAdmin,
+                                      canEdit:
+                                          widget.isAdmin && !unit.isMapPlace,
                                     ),
                                   ),
                                 ),
                           icon: const Icon(Icons.map_outlined),
                           label: AppText(
-                            !widget.isAdmin
+                            (!widget.isAdmin || unit.isMapPlace)
                                 ? 'View alert area'
                                 : unit.hasArea
                                 ? 'Edit alert area'

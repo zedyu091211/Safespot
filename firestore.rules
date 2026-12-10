@@ -25,8 +25,15 @@ service cloud.firestore {
 
     function validOrganization(data) {
       let id = data.get('organizationId', null);
-      return id == null || (id is string && id.size() > 0 && id.size() <= 600
-        && exists(/databases/$(database)/documents/organizations/$(id)));
+      let place = data.get('mapPlace', null);
+      return place == null
+        ? (id == null || (id is string && id.size() > 0 && id.size() <= 600
+          && exists(/databases/$(database)/documents/organizations/$(id))))
+        : (id is string && id.matches('place-[0-9a-f]{64}') && place is map
+          && place.keys().hasOnly(['id','name','category','areaCenter','areaRadiusMeters'])
+          && place.id == id && place.name is string && place.name.size() > 0 && place.name.size() <= 200
+          && place.areaCenter is latlng && place.category in ['Education','Government','Food and drink','Health','Shopping','Other places']
+          && place.areaRadiusMeters == (place.category == 'Education' ? 250 : place.category == 'Government' ? 150 : place.category == 'Food and drink' ? 50 : 100));
     }
 
     function managesOrganization(organizationId) {
@@ -84,7 +91,7 @@ service cloud.firestore {
           && request.auth.uid == userId
           && request.resource.data.email == request.auth.token.email
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['displayName', 'email', 'lastSeenAt', 'organizationId'])));
+            .hasOnly(['displayName', 'email', 'lastSeenAt', 'organizationId', 'mapPlace'])));
 
       allow delete: if isTemporarySuperAdmin();
 
@@ -168,13 +175,14 @@ service cloud.firestore {
           'extensionCount', 'indexCells'])
         && data.keys().hasOnly(['reporterId', 'type', 'location',
           'radiusMeters', 'details', 'createdAt', 'confirmedAt',
-          'extensionCount', 'indexCells', 'organizationId', 'presentVotes', 'absentVotes'])
+          'extensionCount', 'indexCells', 'organizationId', 'presentVotes', 'absentVotes', 'advisoryRadiusMeters'])
         && data.reporterId == request.auth.uid
         && data.type in ['homicide', 'accident', 'fight', 'drugs', 'fire', 'other']
         && data.location is latlng
         && data.location.latitude() >= -90 && data.location.latitude() <= 90
         && data.location.longitude() >= -180 && data.location.longitude() < 180
         && data.radiusMeters is number && data.radiusMeters == 15
+        && validRadius(data.get('advisoryRadiusMeters', 15))
         // RE2 counts Unicode code points, matching Dart String.runes. The
         // emulator's String.size() counts astral characters as two code units.
         && data.details is string && data.details.matches('(?s).{0,300}')
@@ -189,9 +197,13 @@ service cloud.firestore {
     function validReportOrganization(data, reportId) {
       let unit = data.get('organizationId', null);
       return unit == selectedOrganization(request.auth.uid) &&
-        (unit == null || (validOrganization(data)
+        (unit == null || (validOrganization(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
           && alertMatches(getAfter(/databases/$(database)/documents/organizations/$(unit)/reportAlerts/$(reportId)).data,
             data, reportId, unit)));
+    }
+
+    function validRadius(radius) {
+      return radius is int && radius >= 5 && radius <= 100;
     }
 
     function reportOpen(report) {
@@ -205,7 +217,7 @@ service cloud.firestore {
         && vote.keys().hasOnly(['isPresent', 'round', 'voterLocation', 'createdAt'])
         && vote.isPresent is bool && vote.round is int && vote.round == report.extensionCount
         && vote.voterLocation is latlng
-        && vote.voterLocation.distance(report.location) <= 30
+        && vote.voterLocation.distance(report.location) <= report.get('advisoryRadiusMeters', 15) + 15
         && vote.createdAt == request.time;
     }
 
@@ -227,18 +239,21 @@ service cloud.firestore {
     function validNearbyAlert(data, alertId) {
       let report = get(/databases/$(database)/documents/dangerReports/$(data.reportId)).data;
       return data.keys().hasOnly(['reportId', 'incidentType', 'details', 'location',
-          'reportCreatedAt', 'confirmedAt', 'extensionCount', 'observedLocation', 'createdAt', 'readAt'])
+          'reportCreatedAt', 'confirmedAt', 'extensionCount', 'observedLocation', 'personalRadiusMeters', 'createdAt', 'readAt'])
         && reportOpen(report)
         && alertId == data.reportId + ':' + string(report.extensionCount)
         && data.incidentType == report.type && data.details == report.details
         && data.location == report.location && data.reportCreatedAt == report.createdAt
         && data.confirmedAt == report.confirmedAt && data.extensionCount == report.extensionCount
-        && data.observedLocation is latlng && data.observedLocation.distance(report.location) <= 30
+        && validRadius(data.get('personalRadiusMeters', 15))
+        && data.observedLocation is latlng && data.observedLocation.distance(report.location)
+           <= report.get('advisoryRadiusMeters', 15) + data.get('personalRadiusMeters', 15)
         && data.createdAt == request.time && data.readAt == null;
     }
 
     function validOrganizationAreaAlert(data, alertId) {
-      let unit = get(/databases/$(database)/documents/organizations/$(data.organizationId)).data;
+      let saved = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('mapPlace', null);
+      let unit = saved == null ? get(/databases/$(database)/documents/organizations/$(data.organizationId)).data : saved;
       let report = get(/databases/$(database)/documents/dangerReports/$(data.reportId)).data;
       return selectedOrganization(request.auth.uid) == data.organizationId
         && unit.get('areaCenter', null) is latlng
@@ -246,7 +261,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['organizationId', 'reportId', 'incidentType', 'details',
           'location', 'reportCreatedAt', 'confirmedAt', 'extensionCount', 'createdAt', 'readAt'])
         && reportOpen(report)
-        && unit.areaCenter.distance(report.location) <= unit.areaRadiusMeters + 100 + 15
+        && unit.areaCenter.distance(report.location) <= unit.areaRadiusMeters + 100 + report.get('advisoryRadiusMeters', 15)
         && alertId == data.organizationId + ':' + data.reportId + ':' + string(report.extensionCount)
         && data.incidentType == report.type && data.details == report.details
         && data.location == report.location && data.reportCreatedAt == report.createdAt
@@ -277,6 +292,8 @@ service cloud.firestore {
             && request.resource.data.get('absentVotes', 0) is int
             && request.resource.data.get('presentVotes', 0) == 0
             && request.resource.data.get('absentVotes', 0) == 0)
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['advisoryRadiusMeters'])
+            && validRadius(request.resource.data.advisoryRadiusMeters))
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['removedAt'])
             && request.resource.data.removedAt is timestamp
             && request.resource.data.removedAt == request.time)

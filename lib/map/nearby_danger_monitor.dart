@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../notifications/notification_service.dart';
@@ -43,9 +44,41 @@ class NearbyDangerMonitor extends ChangeNotifier
   int _consentRequest = 0;
   int _gpsGeneration = 0;
   Object? error;
-  static const personalRadius = DangerReport.fixedRadiusMeters;
-  static const overlapDistance =
-      personalRadius + DangerReport.fixedRadiusMeters;
+  double _personalRadius = DangerReport.defaultRadiusMeters;
+  double get personalRadius => _personalRadius;
+  bool _changedRadius = false;
+  Future<void> loadRadius() async {
+    try {
+      final saved = await SharedPreferencesAsync().getDouble(
+        'personalRadius.$userId',
+      );
+      if (saved != null && !_changedRadius) setPersonalRadius(saved);
+    } catch (_) {
+      /* Preferences may be unavailable in private browsing. */
+    }
+  }
+
+  Future<void> saveRadius(double value) async {
+    _changedRadius = true;
+    await SharedPreferencesAsync().setDouble('personalRadius.$userId', value);
+    setPersonalRadius(value);
+  }
+
+  void setPersonalRadius(double value) {
+    if (!DangerReport.validRadius(value) ||
+        value == _personalRadius ||
+        _disposed) {
+      return;
+    }
+    _personalRadius = value;
+    if (location != null && enabled && _foreground) {
+      _queryCenter = null;
+      _accept(location!);
+    } else {
+      notifyListeners();
+    }
+  }
+
   static const _distance = Distance(
     roundResult: false,
     calculator: Haversine(),
@@ -145,13 +178,13 @@ class NearbyDangerMonitor extends ChangeNotifier
       _query?.cancel();
       _queryCenter = point;
       final generation = ++_generation;
-      // Preload 100 m so small GPS updates never leave a gap at the 30 m edge.
+      // watchArea includes intersecting flag circles. Allow for the next GPS rebind.
       final area = ReportArea(
         south: point.latitude,
         north: point.latitude,
         west: point.longitude,
         east: point.longitude,
-      ).paddedByMeters(100);
+      ).paddedByMeters(personalRadius + 55);
       _query = reports
           .watchArea(area)
           .listen(
@@ -187,7 +220,8 @@ class NearbyDangerMonitor extends ChangeNotifier
       if (!report.isActive(DateTime.now().toUtc()) ||
           _delivered.contains(key) ||
           _inFlight.contains(key) ||
-          _distance(point, report.location) > overlapDistance) {
+          _distance(point, report.location) >
+              personalRadius + report.radiusMeters) {
         continue;
       }
       _inFlight.add(key);
@@ -202,6 +236,7 @@ class NearbyDangerMonitor extends ChangeNotifier
             userId: userId,
             report: report,
             observedLocation: point,
+            personalRadiusMeters: personalRadius,
           )
           .timeout(const Duration(seconds: 12));
       _delivered.add(key);

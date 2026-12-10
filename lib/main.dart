@@ -387,7 +387,7 @@ class _LoginPageState extends State<LoginPage> {
       barrierDismissible: false,
       builder: (_) => _PasswordResetDialog(
         initialEmail: _emailController.text.trim(),
-         authService: widget.authService,
+        authService: widget.authService,
         requestGuard: _passwordResetGuard,
       ),
     );
@@ -1047,31 +1047,35 @@ class _SafeSpotHomeScreenState extends State<SafeSpotHomeScreen>
       FirebaseDangerReportService(FirebaseFirestore.instance);
   LatLng? _focusedReportLocation;
   int _reportFocusRequest = 0;
+  int _placesRequest = 0;
   bool _secondaryRouteOpen = false;
   String? _focusedReportId;
   NearbyDangerMonitor? _nearby;
   OrganizationAreaMonitor? _organizationArea;
 
-  NearbyDangerMonitor _nearbyMonitor() => _nearby ??= (NearbyDangerMonitor(
-    userId: widget.user.uid,
-    reports: _reportService,
-    notifications: widget.notificationService,
-    onAlert: (report) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: AppText(
-            'Danger nearby: ${report.type.label}. Is it still happening?',
-          ),
-          action: SnackBarAction(
-            label: context.tr('View report on map'),
-            onPressed: () => _showEventOnMap(report.location, report.id),
-          ),
-        ),
-      );
-    },
-  )..addListener(_nearbyChanged));
+  NearbyDangerMonitor _nearbyMonitor() => _nearby ??=
+      (NearbyDangerMonitor(
+          userId: widget.user.uid,
+          reports: _reportService,
+          notifications: widget.notificationService,
+          onAlert: (report) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: AppText(
+                  'Danger nearby: ${report.type.label}. Is it still happening?',
+                ),
+                action: SnackBarAction(
+                  label: context.tr('View report on map'),
+                  onPressed: () => _showEventOnMap(report.location, report.id),
+                ),
+              ),
+            );
+          },
+        )
+        ..addListener(_nearbyChanged)
+        ..loadRadius());
 
   void _nearbyChanged() {
     if (mounted) setState(() {});
@@ -1303,6 +1307,11 @@ class _SafeSpotHomeScreenState extends State<SafeSpotHomeScreen>
             ? widget.mapPage ??
                   CommunityMapPage(
                     locationService: _nearbyMonitor(),
+                    personalRadius: _nearbyMonitor().personalRadius,
+                    onPersonalRadiusChanged: _nearbyMonitor().saveRadius,
+                    organizations: widget.organizationService,
+                    placesRequest: _placesRequest,
+                    selectedPlace: _organizationArea?.selectedArea,
                     onDisableLocation: () => _nearby?.disable(),
                     reportService: _reportService,
                     reporterId: widget.user.uid,
@@ -1434,7 +1443,12 @@ class _SafeSpotHomeScreenState extends State<SafeSpotHomeScreen>
   );
 
   Future<void> _openOrganization() => _openSubpage(
-    (_) => OrganizationScreen(
+    (routeContext) => OrganizationScreen(
+      onFindPlaces: () {
+        Navigator.of(routeContext).pop();
+        _placesRequest++;
+        _selectTab(1);
+      },
       service: _organizationService,
       userId: widget.user.uid,
       isAdmin: widget.isAdmin,

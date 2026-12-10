@@ -83,10 +83,11 @@ class _Organizations implements OrganizationService {
   String? user;
   String? createdName;
   @override
-  Stream<List<Organization>> watchOrganizations() => Stream.value(const [
-    Organization(id: 'school-a', name: 'Lincoln School'),
-    Organization(id: 'school-b', name: '另一所学校'),
-  ]);
+  Stream<List<Organization>> watchOrganizations({String? userId}) =>
+      Stream.value(const [
+        Organization(id: 'school-a', name: 'Lincoln School'),
+        Organization(id: 'school-b', name: '另一所学校'),
+      ]);
   @override
   Stream<String?> watchSelection(String userId) async* {
     yield selected;
@@ -97,6 +98,7 @@ class _Organizations implements OrganizationService {
   Future<void> selectOrganization({
     required String userId,
     required String? organizationId,
+    Organization? mapPlace,
   }) async {
     user = userId;
     selected = organizationId;

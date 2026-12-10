@@ -12,6 +12,10 @@ import '../reports/danger_report_service.dart';
 import '../reports/report_screens.dart';
 import '../reports/report_details_dialog.dart';
 import 'map_location_service.dart';
+import 'radius_control.dart';
+import '../organizations/map_places.dart';
+import '../organizations/organization_service.dart';
+import '../organizations/place_sheets.dart';
 
 class CommunityMapPage extends StatefulWidget {
   const CommunityMapPage({
@@ -25,6 +29,11 @@ class CommunityMapPage extends StatefulWidget {
     this.focusRequest = 0,
     this.focusReportId,
     this.onDisableLocation,
+    this.personalRadius = DangerReport.defaultRadiusMeters,
+    this.onPersonalRadiusChanged,
+    this.organizations,
+    this.placesRequest = 0,
+    this.selectedPlace,
     this.now,
   });
 
@@ -37,6 +46,11 @@ class CommunityMapPage extends StatefulWidget {
   final int focusRequest;
   final String? focusReportId;
   final VoidCallback? onDisableLocation;
+  final double personalRadius;
+  final Future<void> Function(double)? onPersonalRadiusChanged;
+  final OrganizationService? organizations;
+  final int placesRequest;
+  final Organization? selectedPlace;
   final DateTime Function()? now;
 
   @override
@@ -84,6 +98,114 @@ class _CommunityMapPageState extends State<CommunityMapPage>
   bool _historyOpen = false;
   LatLng? _draftLocation;
   int _openedFocusRequest = -1;
+  MapPlaces? _places;
+  List<Organization> _placeMarkers = [];
+  Organization? _focusedPlace;
+  int _openedPlaces = 0;
+  bool _directoryOpen = false;
+  double _draftRadius = DangerReport.defaultRadiusMeters;
+
+  void _handlePlaceRequest() {
+    if (!_mapReady || !widget.isActive || widget.placesRequest == _openedPlaces) {
+      return;
+    }
+    _openedPlaces = widget.placesRequest;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _browsePlaces();
+    });
+  }
+
+  Future<void> _browsePlaces() async {
+    if (!_mapReady ||
+        widget.organizations == null ||
+        !_canReport ||
+        _directoryOpen) {
+      return;
+    }
+    _directoryOpen = true;
+    try {
+      final directory = widget.organizations!.watchOrganizations(
+        userId: widget.reporterId,
+      );
+      final selected = await showModalBottomSheet<Organization>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (context) => FractionallySizedBox(
+          heightFactor: .75,
+          child: PlaceDirectorySheet(
+            center: _mapController.camera.zoom >= 12
+                ? _mapController.camera.center
+                : null,
+            places: _places ??= MapPlaces(),
+            directory: directory,
+            onLoaded: (rows) {
+              if (mounted) {
+                setState(() => _placeMarkers = rows.take(50).toList());
+              }
+            },
+          ),
+        ),
+      );
+      if (selected != null && mounted) await _showPlace(selected);
+    } finally {
+      _directoryOpen = false;
+    }
+  }
+
+  Future<void> _showPlace(Organization place) async {
+    setState(() {
+      _focusedPlace = place;
+      _followLocation = false;
+    });
+    final area = place.reportArea;
+    _mapController.fitCamera(
+      CameraFit.bounds(
+        bounds: LatLngBounds(
+          LatLng(area.south, area.west),
+          LatLng(area.north, area.east),
+        ),
+        padding: const EdgeInsets.all(28),
+        maxZoom: 17,
+      ),
+    );
+    final report = await showModalBottomSheet<DangerReport>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: .55,
+        child: PlaceReportsSheet(
+          place: place,
+          reports: widget.reportService!,
+          organizations: widget.organizations!,
+          userId: widget.reporterId!,
+        ),
+      ),
+    );
+    if (report != null && mounted) {
+      _mapController.move(report.location, 17);
+      await _openReport(report);
+    }
+  }
+
+  Future<void> _editPersonalRadius() async {
+    final radius = await chooseRadius(
+      context,
+      'Personal alert radius',
+      widget.personalRadius,
+    );
+    if (radius == null || !mounted) return;
+    try {
+      await widget.onPersonalRadiusChanged!(radius);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: AppText('Could not save radius. Try again.')),
+        );
+      }
+    }
+  }
 
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   bool get _canTrack =>
@@ -129,6 +251,7 @@ class _CommunityMapPageState extends State<CommunityMapPage>
   @override
   void didUpdateWidget(covariant CommunityMapPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _handlePlaceRequest();
     _restoreForegroundLocation();
     if (oldWidget.isActive != widget.isActive) {
       if (widget.isActive) {
@@ -165,6 +288,7 @@ class _CommunityMapPageState extends State<CommunityMapPage>
     _locationTimeout?.cancel();
     _stopLocationUpdates();
     _stopReports();
+    _places?.close();
     _mapController.dispose();
     _tileReset.close();
     // TileLayer disposes its tile provider when it leaves the widget tree.
@@ -450,6 +574,7 @@ class _CommunityMapPageState extends State<CommunityMapPage>
       _placingFlag = false;
       _followLocation = false;
       _draftLocation = point;
+      _draftRadius = DangerReport.defaultRadiusMeters;
       _composerOpen = true;
     });
     final published = await showModalBottomSheet<bool>(
@@ -462,6 +587,9 @@ class _CommunityMapPageState extends State<CommunityMapPage>
         service: widget.reportService!,
         reporterId: widget.reporterId!,
         location: point,
+        onRadiusChanged: (value) {
+          if (mounted) setState(() => _draftRadius = value);
+        },
       ),
     );
     if (!mounted) return;
@@ -605,14 +733,21 @@ class _CommunityMapPageState extends State<CommunityMapPage>
 
   @override
   Widget build(BuildContext context) {
-    final visibleCircleCenters = _visibleArea?.paddedByMeters(
-      DangerReport.fixedRadiusMeters,
-    );
+    final joined = widget.selectedPlace;
+    final focused = _focusedPlace ?? joined;
+    final visiblePlaces = {
+      for (final p in _placeMarkers) p.id: p,
+      ?joined?.id: joined!,
+      ?focused?.id: focused!,
+    };
     final activeReports = _reports
         .where(
           (report) =>
               report.isActive(_now) &&
-              (visibleCircleCenters?.contains(report.location) ?? true),
+              (_visibleArea
+                      ?.paddedByMeters(report.radiusMeters)
+                      .contains(report.location) ??
+                  true),
         )
         .toList();
     return Column(
@@ -635,6 +770,18 @@ class _CommunityMapPageState extends State<CommunityMapPage>
                       ),
                     ),
                   ),
+                  if (widget.organizations != null && _canReport)
+                    IconButton(
+                      tooltip: context.tr('Organizations and places'),
+                      onPressed: _browsePlaces,
+                      icon: const Icon(Icons.travel_explore),
+                    ),
+                  if (widget.onPersonalRadiusChanged != null)
+                    IconButton(
+                      tooltip: context.tr('Personal alert radius'),
+                      onPressed: _editPersonalRadius,
+                      icon: const Icon(Icons.radar),
+                    ),
                   if (_canReport)
                     IconButton(
                       tooltip: context.tr('My reports'),
@@ -751,6 +898,7 @@ class _CommunityMapPageState extends State<CommunityMapPage>
                   backgroundColor: const Color(0xFFE6EFF7),
                   onMapReady: () {
                     _mapReady = true;
+                    _handlePlaceRequest();
                     _focusRequestedPoint();
                     _scheduleReportsQuery();
                   },
@@ -779,6 +927,45 @@ class _CommunityMapPageState extends State<CommunityMapPage>
                     // Load only the tiles in view and retain normal HTTP caching.
                     panBuffer: 0,
                   ),
+                  if (focused != null)
+                    CircleLayer(
+                      circles: [
+                        for (final radius in [
+                          focused.alertRadiusMeters,
+                          focused.radiusMeters!,
+                        ])
+                          CircleMarker(
+                            point: focused.center!,
+                            radius: radius,
+                            useRadiusInMeter: true,
+                            color: Colors.teal.withValues(alpha: .07),
+                            borderColor: Colors.teal,
+                            borderStrokeWidth: 1,
+                          ),
+                      ],
+                    ),
+                  if (visiblePlaces.isNotEmpty &&
+                      _mapReady &&
+                      _mapController.camera.zoom >= 12)
+                    MarkerLayer(
+                      markers: [
+                        for (final p in visiblePlaces.values)
+                          Marker(
+                            point: p.center!,
+                            width: 36,
+                            height: 36,
+                            child: IconButton(
+                              tooltip: p.name,
+                              onPressed: () => _showPlace(p),
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: Colors.teal,
+                              ),
+                              icon: Icon(placeIcon(p), size: 18),
+                            ),
+                          ),
+                      ],
+                    ),
                   CircleLayer(
                     circles: [
                       for (final report in activeReports)
@@ -804,7 +991,7 @@ class _CommunityMapPageState extends State<CommunityMapPage>
                       if (_draftLocation != null)
                         CircleMarker(
                           point: _draftLocation!,
-                          radius: DangerReport.fixedRadiusMeters,
+                          radius: _draftRadius,
                           useRadiusInMeter: true,
                           color: Colors.blue.withValues(alpha: 0.12),
                           borderColor: Colors.blue,
@@ -818,7 +1005,7 @@ class _CommunityMapPageState extends State<CommunityMapPage>
                         CircleMarker(
                           key: const Key('personal-safety-area'),
                           point: _userLocation!,
-                          radius: DangerReport.fixedRadiusMeters,
+                          radius: widget.personalRadius,
                           useRadiusInMeter: true,
                           color: Colors.blue.withValues(alpha: 0.12),
                           borderColor: Colors.blue,
@@ -839,7 +1026,7 @@ class _CommunityMapPageState extends State<CommunityMapPage>
                             tooltip: context.tr(
                               report.isPossiblyIncorrect
                                   ? 'Possibly incorrect report'
-                                  : 'Reported ${report.type.label} · ${DangerReport.fixedRadiusMeters.toInt()} m advisory area',
+                                  : 'Reported ${report.type.label} · ${report.radiusMeters.round()} m advisory area',
                             ),
                             onPressed: () => _openReport(report),
                             style: IconButton.styleFrom(
@@ -880,10 +1067,15 @@ class _CommunityMapPageState extends State<CommunityMapPage>
                       color: Colors.white,
                       child: InkWell(
                         onTap: _openAttribution,
-                        child: const Padding(
+                        child: Padding(
                           padding: EdgeInsets.all(4),
                           child: Wrap(
                             children: [
+                              if (visiblePlaces.isNotEmpty)
+                                Text(
+                                  'OpenFreeMap · OpenMapTiles · ',
+                                  style: TextStyle(fontSize: 11),
+                                ),
                               AppText('© ', style: TextStyle(fontSize: 11)),
                               AppText(
                                 'OpenStreetMap contributors',

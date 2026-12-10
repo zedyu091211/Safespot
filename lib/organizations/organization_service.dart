@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -11,22 +12,31 @@ class Organization {
     required this.name,
     this.center,
     this.radiusMeters,
+    this.category,
   });
   final String id;
   final String name;
+  final String? category;
+  bool get isMapPlace => category != null && id.startsWith('place-');
+  Map<String, dynamic> get placeData => {
+    'id': id,
+    'name': name,
+    'category': category,
+    'areaCenter': GeoPoint(center!.latitude, center!.longitude),
+    'areaRadiusMeters': radiusMeters!.round(),
+  };
   final LatLng? center;
   final double? radiusMeters;
   static const surroundingsMeters = 100.0;
   bool get hasArea => center != null && radiusMeters != null;
-  double get alertRadiusMeters =>
-      radiusMeters! + surroundingsMeters + DangerReport.fixedRadiusMeters;
+  double get alertRadiusMeters => radiusMeters! + surroundingsMeters;
   bool containsReport(DangerReport report) =>
       hasArea &&
       const Distance(roundResult: false, calculator: Haversine())(
             center!,
             report.location,
           ) <=
-          alertRadiusMeters;
+          alertRadiusMeters + report.radiusMeters;
   ReportArea get reportArea => ReportArea(
     south: center!.latitude,
     north: center!.latitude,
@@ -42,6 +52,7 @@ class Organization {
     return Organization(
       id: id,
       name: data['name'] as String,
+      category: data['category'] as String?,
       center: valid ? LatLng(point.latitude, point.longitude) : null,
       radiusMeters: valid ? radius.toDouble() : null,
     );
@@ -49,7 +60,7 @@ class Organization {
 }
 
 abstract class OrganizationService {
-  Stream<List<Organization>> watchOrganizations();
+  Stream<List<Organization>> watchOrganizations({String? userId});
   Stream<String?> watchSelection(String userId);
   Future<void> setArea({
     required String organizationId,
@@ -59,6 +70,7 @@ abstract class OrganizationService {
   Future<void> selectOrganization({
     required String userId,
     required String? organizationId,
+    Organization? mapPlace,
   });
   Future<String> createOrganization({
     required String name,
@@ -78,15 +90,57 @@ class FirebaseOrganizationService implements OrganizationService {
   FirebaseOrganizationService(this.firestore);
   final FirebaseFirestore firestore;
   @override
-  Stream<List<Organization>> watchOrganizations() => firestore
-      .collection('organizations')
-      .orderBy('name')
-      .snapshots()
-      .map(
-        (snapshot) => snapshot.docs
-            .map((doc) => Organization.fromMap(doc.id, doc.data()))
-            .toList(),
-      );
+  Stream<List<Organization>> watchOrganizations({String? userId}) {
+    final directory = firestore
+        .collection('organizations')
+        .orderBy('name')
+        .snapshots()
+        .map(
+          (snapshot) => snapshot.docs
+              .map((doc) => Organization.fromMap(doc.id, doc.data()))
+              .toList(),
+        );
+    if (userId == null) return directory;
+    late StreamController<List<Organization>> controller;
+    StreamSubscription<List<Organization>>? sharedSubscription;
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+    profileSubscription;
+    List<Organization>? shared;
+    Organization? saved;
+    void emit() {
+      if (shared != null) controller.add([...shared!, ?saved]);
+    }
+
+    controller = StreamController(
+      onListen: () {
+        sharedSubscription = directory.listen((rows) {
+          shared = rows;
+          emit();
+        }, onError: controller.addError);
+        profileSubscription = firestore
+            .collection('users')
+            .doc(userId)
+            .snapshots()
+            .listen((doc) {
+              final data = doc.data()?['mapPlace'];
+              saved =
+                  data is Map<String, dynamic> &&
+                      data['id'] == doc.data()?['organizationId']
+                  ? Organization.fromMap(data['id'], data)
+                  : null;
+              emit();
+            }, onError: controller.addError);
+      },
+      onCancel: () async {
+        await Future.wait([
+          if (sharedSubscription != null) sharedSubscription!.cancel(),
+          if (profileSubscription != null) profileSubscription!.cancel(),
+        ]);
+      },
+    );
+    return controller.stream;
+  }
+
   @override
   Stream<String?> watchSelection(String userId) => firestore
       .collection('users')
@@ -123,6 +177,7 @@ class FirebaseOrganizationService implements OrganizationService {
   Future<void> selectOrganization({
     required String userId,
     required String? organizationId,
+    Organization? mapPlace,
   }) async {
     await firestore.runTransaction((transaction) async {
       final user = firestore.collection('users').doc(userId);
@@ -130,7 +185,13 @@ class FirebaseOrganizationService implements OrganizationService {
       if (!profile.exists) {
         throw StateError('Account profile is still connecting.');
       }
-      if (organizationId != null) {
+      if (mapPlace != null) {
+        if (!mapPlace.isMapPlace ||
+            !mapPlace.hasArea ||
+            mapPlace.id != organizationId) {
+          throw ArgumentError('Invalid map place.');
+        }
+      } else if (organizationId != null) {
         final unit = await transaction.get(
           firestore.collection('organizations').doc(organizationId),
         );
@@ -138,6 +199,7 @@ class FirebaseOrganizationService implements OrganizationService {
       }
       transaction.update(user, {
         'organizationId': organizationId,
+        'mapPlace': mapPlace?.placeData ?? FieldValue.delete(),
         'lastSeenAt': FieldValue.serverTimestamp(),
       });
     });

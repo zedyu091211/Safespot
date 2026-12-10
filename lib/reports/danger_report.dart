@@ -30,7 +30,7 @@ class DangerReport {
     required this.location,
     required this.createdAt,
     required this.confirmedAt,
-    this.radiusMeters = fixedRadiusMeters,
+    this.radiusMeters = defaultRadiusMeters,
     this.details = '',
     this.extensionCount = 0,
     this.removedAt,
@@ -39,9 +39,16 @@ class DangerReport {
     this.absentVotes = 0,
   });
 
-  static const double fixedRadiusMeters = 15;
-  // Read the original radius without breaking existing map/history snapshots.
-  // Existing reports are rendered with the new 15 m advisory radius as well.
+  static const double defaultRadiusMeters = 15;
+  static const double minRadiusMeters = 5;
+  static const double maxRadiusMeters = 100;
+  static bool validRadius(Object? value) =>
+      value is num &&
+      value >= minRadiusMeters &&
+      value <= maxRadiusMeters &&
+      value == value.round();
+  double get surveyDistanceMeters => radiusMeters + defaultRadiusMeters;
+  // Older clients require the original field to be either 15 or 200.
   static const double legacyRadiusMeters = 200;
   static const lifetime = Duration(hours: 1);
   static const maxDetailsLength = 300;
@@ -99,7 +106,8 @@ class DangerReport {
         no < 0 ||
         details is! String ||
         details.runes.length > maxDetailsLength ||
-        (data['radiusMeters'] != fixedRadiusMeters &&
+        !validRadius(data['advisoryRadiusMeters'] ?? defaultRadiusMeters) ||
+        (data['radiusMeters'] != defaultRadiusMeters &&
             data['radiusMeters'] != legacyRadiusMeters) ||
         (organization != null &&
             (organization is! String ||
@@ -123,6 +131,9 @@ class DangerReport {
       reporterId: owner,
       type: IncidentType.values.byName(typeName),
       location: location,
+      radiusMeters:
+          (data['advisoryRadiusMeters'] as num?)?.toDouble() ??
+          defaultRadiusMeters,
       details: details,
       createdAt: created.toDate().toUtc(),
       confirmedAt: confirmed.toDate().toUtc(),
@@ -138,7 +149,9 @@ class DangerReport {
     'reporterId': reporterId,
     'type': type.name,
     'location': GeoPoint(location.latitude, location.longitude),
-    'radiusMeters': fixedRadiusMeters,
+    'radiusMeters': defaultRadiusMeters,
+    if (radiusMeters != defaultRadiusMeters)
+      'advisoryRadiusMeters': radiusMeters.round(),
     'details': details,
     'createdAt': Timestamp.fromDate(createdAt),
     'confirmedAt': Timestamp.fromDate(confirmedAt),
@@ -156,8 +169,12 @@ class DangerReport {
     required IncidentType type,
     required LatLng location,
     String details = '',
+    double radiusMeters = defaultRadiusMeters,
   }) {
     validateReporterId(reporterId);
+    if (!validRadius(radiusMeters)) {
+      throw ArgumentError.value(radiusMeters, 'radiusMeters');
+    }
     ReportGrid.validateLocation(location);
     final cleaned = details.trim();
     if (cleaned.runes.length > maxDetailsLength) {
@@ -171,7 +188,9 @@ class DangerReport {
       'reporterId': reporterId,
       'type': type.name,
       'location': GeoPoint(canonical.latitude, canonical.longitude),
-      'radiusMeters': fixedRadiusMeters,
+      'radiusMeters': defaultRadiusMeters,
+      if (radiusMeters != defaultRadiusMeters)
+        'advisoryRadiusMeters': radiusMeters.round(),
       'details': cleaned,
       'createdAt': FieldValue.serverTimestamp(),
       'confirmedAt': FieldValue.serverTimestamp(),
