@@ -1,6 +1,10 @@
 // Application-owned UI copy only. Report descriptions, school names and manual
 // notification contents are shown exactly as their authors entered them.
 const translations = <String, (String, String)>{
+  'Could not start your sign-in session.': (
+    '登录页面加载失败，请重试。',
+    'No se pudo iniciar la sesión de acceso.',
+  ),
   'Organizations and places': ('单位与地点', 'Organizaciones y lugares'),
   'Find places on map': ('在地图上查找单位', 'Buscar lugares en el mapa'),
   'Personal alert radius': ('我的提醒半径', 'Radio de mis alertas'),

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -69,6 +70,38 @@ class RecordingFirebaseAuth extends Fake implements FirebaseAuth {
   }
 }
 
+class _SavedUser extends Fake implements User {}
+
+class _SessionAuth extends Fake implements FirebaseAuth {
+  User? user = _SavedUser();
+  final operations = <String>[];
+  @override
+  Future<void> setPersistence(Persistence persistence) async {
+    expect(persistence, Persistence.NONE);
+    operations.add('memory');
+  }
+
+  @override
+  Future<void> signOut() async {
+    operations.add('sign out');
+    user = null;
+  }
+
+  @override
+  Stream<User?> idTokenChanges() {
+    operations.add('listen');
+    return Stream.value(user);
+  }
+}
+
+class _RetrySession extends FakeAuthService {
+  int attempts = 0;
+  @override
+  Stream<User?> get authStateChanges => ++attempts == 1
+      ? Stream.error(StateError('Storage temporarily unavailable'))
+      : Stream.value(null);
+}
+
 class FakeNotificationService implements NotificationService {
   @override
   Future<bool> recordOrganizationAreaAlert({
@@ -115,6 +148,34 @@ class FakeNotificationService implements NotificationService {
 }
 
 void main() {
+  test(
+    'a new web page clears the saved account once before exposing auth',
+    () async {
+      final auth = _SessionAuth();
+      final service = FirebaseAuthService(auth);
+      expect(await service.authStateChanges.first, isNull);
+      final signedIn = auth.user = _SavedUser();
+      expect(await service.authStateChanges.first, same(signedIn));
+      expect(auth.operations, ['memory', 'sign out', 'listen', 'listen']);
+    },
+    skip: !kIsWeb,
+  );
+
+  testWidgets('a failed session initialization can be retried before login', (
+    tester,
+  ) async {
+    final auth = _RetrySession();
+    await tester.pumpWidget(
+      MyApp(authService: auth, notificationService: FakeNotificationService()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Could not start your sign-in session.'), findsOneWidget);
+    expect(find.text('Log in'), findsNothing);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(auth.attempts, 2);
+  });
   test(
     'requests the Firebase hosted reset link for the supplied email',
     () async {

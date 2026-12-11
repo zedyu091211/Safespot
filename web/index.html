@@ -41,6 +41,15 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script>
+    // A back/forward cache restore would otherwise resume the signed-in app.
+    window.addEventListener('pagehide', (event) => {
+      if (event.persisted) document.documentElement.style.visibility = 'hidden';
+    });
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) window.location.reload();
+    });
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

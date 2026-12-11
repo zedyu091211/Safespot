@@ -69,12 +69,32 @@ class FirebaseAuthService implements AuthService {
   FirebaseAuthService(this._auth);
 
   final FirebaseAuth _auth;
-  final GoogleSignIn _googleSignIn = GoogleSignIn();
+  // Web sign-in uses Firebase's popup and needs no native Google client.
+  late final GoogleSignIn _googleSignIn = GoogleSignIn();
+  Future<void>? _webSession;
   @override
   Future<void> setLanguageCode(String code) => _auth.setLanguageCode(code);
 
   @override
-  Stream<User?> get authStateChanges => _auth.idTokenChanges();
+  Stream<User?> get authStateChanges =>
+      kIsWeb ? _webAuthStateChanges() : _auth.idTokenChanges();
+
+  Stream<User?> _webAuthStateChanges() async* {
+    try {
+      await (_webSession ??= _startWebSession());
+    } catch (_) {
+      _webSession = null;
+      rethrow;
+    }
+    yield* _auth.idTokenChanges();
+  }
+
+  Future<void> _startWebSession() async {
+    // Migrating to memory can restore the previous version's saved user.
+    // Clear that user before the first auth event can reach the home screen.
+    await _auth.setPersistence(Persistence.NONE);
+    await _auth.signOut();
+  }
 
   @override
   Future<void> signIn({required String email, required String password}) async {
@@ -282,6 +302,23 @@ class _AuthGateState extends State<AuthGate> {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const AppText('Could not start your sign-in session.'),
+                  TextButton(
+                    onPressed: () => setState(_subscribe),
+                    child: const AppText('Retry'),
+                  ),
+                ],
+              ),
+            ),
           );
         }
 
