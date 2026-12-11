@@ -82,12 +82,31 @@ class _Organizations implements OrganizationService {
   String? selected;
   String? user;
   String? createdName;
+  final previous = <Organization>[];
+  static const catalog = [
+    Organization(id: 'school-a', name: 'Lincoln School'),
+    Organization(id: 'school-b', name: '另一所学校'),
+  ];
   @override
   Stream<List<Organization>> watchOrganizations({String? userId}) =>
-      Stream.value(const [
-        Organization(id: 'school-a', name: 'Lincoln School'),
-        Organization(id: 'school-b', name: '另一所学校'),
-      ]);
+      Stream.value(catalog);
+  @override
+  Stream<List<Organization>> watchPreviousOrganizations(String userId) async* {
+    yield [...previous];
+    yield* changes.stream.map((_) => [...previous]);
+  }
+
+  @override
+  Future<void> removeFromMyOrganizations({
+    required String userId,
+    required String organizationId,
+    required bool leaveIfCurrent,
+  }) async {
+    previous.removeWhere((unit) => unit.id == organizationId);
+    if (leaveIfCurrent && selected == organizationId) selected = null;
+    changes.add(selected);
+  }
+
   @override
   Stream<String?> watchSelection(String userId) async* {
     yield selected;
@@ -101,6 +120,10 @@ class _Organizations implements OrganizationService {
     Organization? mapPlace,
   }) async {
     user = userId;
+    if (selected != organizationId && organizationId != null) {
+      previous.removeWhere((unit) => unit.id == organizationId);
+      previous.addAll(catalog.where((unit) => unit.id == selected));
+    }
     selected = organizationId;
     changes.add(selected);
   }
@@ -249,6 +272,57 @@ void main() {
   );
 
   for (final admin in [false, true]) {
+    testWidgets(
+      '${admin ? 'manager' : 'student'} can remove a former organization after switching',
+      (tester) async {
+        final service = _Organizations()..selected = 'school-a';
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await service.changes.close();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: OrganizationScreen(
+              service: service,
+              userId: 'member',
+              isAdmin: admin,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        Future<void> tap(Finder finder) async {
+          await tester.ensureVisible(finder);
+          await tester.tap(finder);
+          await tester.pumpAndSettle();
+        }
+
+        Finder keyed(String key) => find.byKey(Key(key));
+        await tap(find.text('Choose another organization'));
+        await tap(keyed('organization-school-b'));
+        expect(find.text('Previous organizations'), findsOneWidget);
+        await tap(keyed('remove-organization-school-a'));
+        expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('Lincoln School'),
+          ),
+          findsOneWidget,
+        );
+        await tap(find.text('Cancel'));
+        expect(service.previous.single.id, 'school-a');
+        await tap(keyed('remove-organization-school-a'));
+        await tap(keyed('confirm-remove-organization'));
+        expect(service.selected, 'school-b');
+        expect(find.text('Previous organizations'), findsNothing);
+        expect(keyed('remove-organization-school-a'), findsNothing);
+        await tap(find.text('Choose another organization'));
+        expect(keyed('organization-school-a'), findsOneWidget);
+        await tap(keyed('remove-organization-school-b'));
+        await tap(keyed('confirm-remove-organization'));
+        expect(service.selected, isNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
     testWidgets(
       '${admin ? 'manager' : 'student'} can select and leave an organization',
       (tester) async {

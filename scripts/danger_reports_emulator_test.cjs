@@ -867,9 +867,44 @@ async function main() {
       expectStatus(await commit([resize(5)],bob),200,'Owner resizes');
       expectStatus(await commit([removalWrite(report)],bob),200,'Owner removes');
       denied(await commit([resize(20)],bob),'Removed flag cannot be resized');
+      const saved = profile + '/previousOrganizations/' + id;
+      documents.add(saved);
+      const switchUnit = {update:{name:profile,fields:{organizationId:string(unitB)}},
+        updateMask:{fieldPaths:['organizationId','mapPlace']}};
+      denied(await commit([{update:{name:saved,fields:{...place,name:string('Wrong name')}}},switchUnit],bob),
+        'Cannot rewrite map place details when switching');
+      expectStatus(await commit([{update:{name:saved,fields:place}},switchUnit],bob),200,'Save previous map place when switching');
+      assert.deepEqual(expectStatus(await read(saved,bob),200,'Read personal map place').fields,place);
+      expectStatus(await commit([{delete:saved}],bob),200,'Remove personal map place');
+      expectStatus(await commit([select(place)],bob),200,'Rejoin map place');
       expectStatus(await commit([{update:{name:profile,fields:{organizationId:{nullValue:null}}},
         updateMask:{fieldPaths:['organizationId','mapPlace']}}],bob),200,'Leave map place');
     });
+    for (const owner of [alice, managerA1]) {
+      await test(`${owner === alice ? 'student' : 'manager'} can remove just their previous organization`, async () => {
+        const history = (id) => {
+          const path = profilePath(owner) + '/previousOrganizations/' + id;
+          documents.add(path);
+          return path;
+        };
+        expectStatus(await commit([selectWrite(owner,unitA)],owner),200,'Start in A');
+        expectStatus(await commit([selectWrite(bob,unitA)],bob),200,'Second member stays in A');
+        const entry = {update:{name:history(unitA),fields:{name:string('Emulator School A')}}};
+        denied(await commit([{update:{name:history(unitB),fields:{name:string('Emulator School B')}}}],owner),'Cannot save an unrelated unit');
+        expectStatus(await commit([entry,{delete:history(unitB)},selectWrite(owner,unitB)],owner),200,'Switch to B');
+        expectStatus(await read(history(unitA),owner),200,'Owner can see previous school');
+        for (const other of [bob,managerB]) {
+          denied(await read(history(unitA),other),'Personal history is private');
+          denied(await commit([{delete:history(unitA)}],other),'Another account cannot remove a personal entry');
+        }
+        expectStatus(await commit([{delete:history(unitA)}],owner),200,'Remove previous A');
+        expectStatus(await read(history(unitA),owner),404,'Personal entry was removed');
+        assert.deepEqual(expectStatus(await read(profilePath(owner),owner),200,'Current membership').fields.organizationId,string(unitB));
+        assert.deepEqual(expectStatus(await read(profilePath(bob),bob),200,'Other membership').fields.organizationId,string(unitA));
+        expectStatus(await read(unitPath(unitA),owner),200,'Shared school still available');
+        expectStatus(await commit([selectWrite(owner,null),{delete:history(unitB)}],owner),200,'Leave current school');
+      });
+    }
     const mediaReport = name('media');
     await seedExpired(mediaReport, alice);
     const mediaWrites = (slot, size, mime = 'video/mp4') => {

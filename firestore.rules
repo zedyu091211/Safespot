@@ -95,6 +95,22 @@ service cloud.firestore {
 
       allow delete: if isTemporarySuperAdmin();
 
+      match /previousOrganizations/{unitId} {
+        function ownsList() {
+          return signedIn() && request.auth.uid == userId;
+        }
+        function matchesPreviousSelection() {
+          let profile = get(/databases/$(database)/documents/users/$(userId)).data;
+          let place = profile.get('mapPlace', null);
+          return profile.get('organizationId', null) == unitId
+            && (place != null ? request.resource.data == place
+              : (request.resource.data.keys().hasOnly(['name'])
+                && request.resource.data.name == get(/databases/$(database)/documents/organizations/$(unitId)).data.name));
+        }
+        allow read, delete: if ownsList();
+        allow create, update: if ownsList() && matchesPreviousSelection();
+      }
+
       match /organizationReportReads/{receiptId} {
         allow read: if signedIn() && request.auth.uid == userId;
         allow create, update: if signedIn() && request.auth.uid == userId

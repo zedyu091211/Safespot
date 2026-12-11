@@ -59,6 +59,27 @@ class _Transaction extends Fake implements Transaction {
       _Document(reference.path.split('/').last, store.data[reference.path])
           as DocumentSnapshot<T>;
   @override
+  Transaction update(DocumentReference reference, Map<Object, Object?> data) {
+    final updated = {...store.data[reference.path]!};
+    for (final entry in data.entries) {
+      final key = entry.key as String;
+      if (entry.value is FieldValue && key == 'mapPlace') {
+        updated.remove(key);
+      } else {
+        updated[key] = entry.value is FieldValue ? Timestamp.now() : entry.value;
+      }
+    }
+    store.put(reference.path, updated);
+    return this;
+  }
+
+  @override
+  Transaction delete(DocumentReference reference) {
+    store.data.remove(reference.path);
+    store.changes.add(null);
+    return this;
+  }
+  @override
   Transaction set<T>(
     DocumentReference<T> reference,
     T data, [
@@ -180,6 +201,41 @@ void main() {
     service = FirebaseNotificationService(store);
   });
   tearDown(() => store.changes.close());
+
+  test('switching keeps personal history and removing it preserves current memberships', () async {
+    final units = FirebaseOrganizationService(store);
+    const cafe = Organization(id: 'place-test', name: 'Cafe', category: 'Food and drink',
+        center: LatLng(34, -118), radiusMeters: 50);
+    store.put('organizations/a', {'name': 'School A'});
+    store.put('users/member', {'organizationId': 'a'});
+    store.put('users/another', {'organizationId': 'a'});
+    Future<void> select(String id, [Organization? place]) => units.selectOrganization(
+        userId: 'member', organizationId: id, mapPlace: place);
+    Future<void> remove(String id, {bool leave = false}) => units.removeFromMyOrganizations(
+        userId: 'member', organizationId: id, leaveIfCurrent: leave);
+    Future<List<Organization>> history() => units.watchPreviousOrganizations('member').first;
+
+    await select(cafe.id, cafe);
+    expect((await history()).single.name, 'School A');
+    await remove('a');
+    expect(await history(), isEmpty);
+    expect(store.data['users/member']!['mapPlace'], cafe.placeData);
+    expect(store.data['organizations/a']!['name'], 'School A');
+    expect(store.data['users/another']!['organizationId'], 'a');
+
+    await select('a');
+    final previousPlace = (await history()).single;
+    expect(previousPlace.placeData, cafe.placeData);
+    await select(previousPlace.id, previousPlace);
+    await remove(cafe.id); // A stale previous-row button on a second device.
+    expect(store.data['users/member']!['organizationId'], cafe.id);
+    await remove('a', leave: true); // A stale current-row button.
+    expect(store.data['users/member']!['organizationId'], cafe.id);
+    await remove(cafe.id, leave: true);
+    expect(store.data['users/member']!['organizationId'], isNull);
+    expect(store.data['users/member']!.containsKey('mapPlace'), isFalse);
+    expect(await history(), isEmpty);
+  });
 
   test('organization area alert persists for a student and opens the correct event/read record', () async {
     final now = DateTime.now().toUtc();

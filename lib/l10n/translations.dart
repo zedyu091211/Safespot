@@ -1,6 +1,34 @@
 // Application-owned UI copy only. Report descriptions, school names and manual
 // notification contents are shown exactly as their authors entered them.
 const translations = <String, (String, String)>{
+  'Previous organizations': ('以前的单位', 'Organizaciones anteriores'),
+  'Choose another organization': ('选择其他单位', 'Elegir otra organización'),
+  'Remove from my organizations': ('从我的单位中移除', 'Quitar de mis organizaciones'),
+  'Remove from my organizations?': (
+    '从我的单位中移除？',
+    '¿Quitar de mis organizaciones?',
+  ),
+  'Remove': ('移除', 'Quitar'),
+  'You will leave this organization and stop receiving its alerts.': (
+    '你将退出这个单位，并停止接收它的提醒。',
+    'Saldrás de esta organización y dejarás de recibir sus alertas.',
+  ),
+  'This removes the previous organization from your personal list.': (
+    '这个旧单位将从你的个人列表中移除。',
+    'Se quitará esta organización anterior de tu lista personal.',
+  ),
+  'Removed from your organizations.': (
+    '已从我的单位中移除。',
+    'Se quitó de tus organizaciones.',
+  ),
+  'Could not remove this organization. Please try again.': (
+    '移除失败，请重试。',
+    'No se pudo quitar la organización. Inténtalo de nuevo.',
+  ),
+  'Could not load your previous organizations.': (
+    '无法加载以前的单位。',
+    'No se pudieron cargar tus organizaciones anteriores.',
+  ),
   'Could not start your sign-in session.': (
     '登录页面加载失败，请重试。',
     'No se pudo iniciar la sesión de acceso.',

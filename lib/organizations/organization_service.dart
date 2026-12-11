@@ -62,6 +62,12 @@ class Organization {
 abstract class OrganizationService {
   Stream<List<Organization>> watchOrganizations({String? userId});
   Stream<String?> watchSelection(String userId);
+  Stream<List<Organization>> watchPreviousOrganizations(String userId);
+  Future<void> removeFromMyOrganizations({
+    required String userId,
+    required String organizationId,
+    required bool leaveIfCurrent,
+  });
   Future<void> setArea({
     required String organizationId,
     required LatLng center,
@@ -147,6 +153,45 @@ class FirebaseOrganizationService implements OrganizationService {
       .doc(userId)
       .snapshots()
       .map((snapshot) => snapshot.data()?['organizationId'] as String?);
+
+  @override
+  Stream<List<Organization>> watchPreviousOrganizations(String userId) =>
+      firestore
+          .collection('users')
+          .doc(userId)
+          .collection('previousOrganizations')
+          .orderBy('name')
+          .snapshots()
+          .map(
+            (snapshot) => [
+              for (final doc in snapshot.docs)
+                Organization.fromMap(doc.id, doc.data()),
+            ],
+          );
+
+  @override
+  Future<void> removeFromMyOrganizations({
+    required String userId,
+    required String organizationId,
+    required bool leaveIfCurrent,
+  }) async {
+    final user = firestore.collection('users').doc(userId);
+    await firestore.runTransaction((transaction) async {
+      final profile = await transaction.get(user);
+      if (leaveIfCurrent &&
+          profile.data()?['organizationId'] == organizationId) {
+        transaction.update(user, {
+          'organizationId': null,
+          'mapPlace': FieldValue.delete(),
+          'lastSeenAt': FieldValue.serverTimestamp(),
+        });
+      }
+      transaction.delete(
+        user.collection('previousOrganizations').doc(organizationId),
+      );
+    });
+  }
+
   @override
   Future<void> setArea({
     required String organizationId,
@@ -196,6 +241,31 @@ class FirebaseOrganizationService implements OrganizationService {
           firestore.collection('organizations').doc(organizationId),
         );
         if (!unit.exists) throw StateError('Organization no longer exists.');
+      }
+      final previousId = profile.data()?['organizationId'] as String?;
+      final history = user.collection('previousOrganizations');
+      if (previousId != organizationId && previousId != null) {
+        if (organizationId == null) {
+          transaction.delete(history.doc(previousId));
+        } else {
+          final savedPlace =
+              profile.data()?['mapPlace'] as Map<String, dynamic>?;
+          if (savedPlace != null) {
+            transaction.set(history.doc(previousId), savedPlace);
+          } else {
+            final oldUnit = await transaction.get(
+              firestore.collection('organizations').doc(previousId),
+            );
+            if (oldUnit.exists) {
+              transaction.set(history.doc(previousId), {
+                'name': oldUnit.data()!['name'],
+              });
+            }
+          }
+        }
+      }
+      if (organizationId != null && previousId != organizationId) {
+        transaction.delete(history.doc(organizationId));
       }
       transaction.update(user, {
         'organizationId': organizationId,
